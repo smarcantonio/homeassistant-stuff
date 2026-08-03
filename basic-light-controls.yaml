@@ -1,0 +1,172 @@
+blueprint:
+  name: Basic Light Controls
+  description: Control some lights with a switch
+  domain: automation
+  author: Stephen Marcantonio
+  input:
+    light_target:
+      name: Light
+      selector:
+        entity:
+          multiple: true
+          domain:
+            - light
+    switch_target:
+      name: Switches
+      selector:
+        device:
+          multiple: true
+          filter:
+            - integration: zha
+    scene_targets:
+      name: Scenes To Cycle
+      description: Ordered list of scenes to cycle with the bottom button.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          domain:
+            - scene
+    scene_index_helper:
+      name: Scene Cycle Index Helper
+      description: Input number helper used to track the next scene index.
+      default: null
+      selector:
+        entity:
+          domain: input_number
+
+variables:
+  light_targets: !input light_target
+  switch_targets: !input switch_target
+  scene_targets: !input scene_targets
+  scene_index_helper: !input scene_index_helper
+  trigger_device_model: "{{ device_attr(trigger.event.data.device_id, 'model') | string if trigger is defined and trigger.event is defined else '' }}"
+  any_light_on: "{{ (expand(light_targets) | selectattr('state', 'eq', 'on') | list | count) > 0 }}"
+
+triggers:
+  - trigger: event
+    event_type: zha_event
+conditions:
+  - condition: template
+    value_template: >-
+      {{
+        trigger.event.data.device_id in switch_targets
+        and trigger.event.data.cluster_id == 64512
+        and trigger.event.data.command is string
+        and (
+          trigger.event.data.command.endswith('_short_release')
+          or trigger.event.data.command.endswith('_hold')
+          or trigger.event.data.command.endswith('_long_release')
+        )
+      }}
+actions:
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: >-
+              {{
+                trigger.event.data.command == 'hue_short_release'
+                or (
+                  trigger.event.data.command == 'off_short_release'
+                  and trigger_device_model == 'RWL022'
+                )
+                or (
+                  trigger.event.data.command == 'on_long_release'
+                  and trigger_device_model == 'ROM001'
+                )
+                or (
+                  trigger.event.data.command == 'on_short_release'
+                  and trigger_device_model == 'RWL021'
+                  and any_light_on
+                )
+              }}
+        sequence:
+          - variables:
+              scene_count: "{{ scene_targets | count }}"
+              helper_is_set: "{{ scene_index_helper is string and scene_index_helper | length > 0 }}"
+              current_scene_index: "{{ states(scene_index_helper) | int(0) if helper_is_set else 0 }}"
+              next_scene_index: "{{ 0 if scene_count == 0 else (current_scene_index % scene_count) }}"
+              next_scene_entity: "{{ scene_targets[next_scene_index] if scene_count > 0 else none }}"
+              stored_scene_index: "{{ 0 if scene_count == 0 else ((next_scene_index + 1) % scene_count) }}"
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: "{{ scene_count > 0 }}"
+                sequence:
+                  - action: scene.turn_on
+                    target:
+                      entity_id: "{{ next_scene_entity }}"
+                  - choose:
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ helper_is_set }}"
+                        sequence:
+                          - action: input_number.set_value
+                            target:
+                              entity_id: !input scene_index_helper
+                            data:
+                              value: "{{ stored_scene_index }}"
+      - conditions:
+          - condition: template
+            value_template: >-
+              {{
+                trigger.event.data.command == 'off_short_release'
+                and trigger_device_model == 'RWL021'
+              }}
+        sequence:
+          - action: light.turn_off
+            metadata: {}
+            data:
+              transition: 2
+            target:
+              entity_id: !input light_target
+      - conditions:
+          - condition: template
+            value_template: "{{ trigger.event.data.command in ['on_short_release', 'toggle_short_release'] }}"
+        sequence:
+          - action: light.toggle
+            metadata: {}
+            target:
+              entity_id: !input light_target
+            data: {}
+      - conditions:
+          - condition: template
+            value_template: "{{ trigger.event.data.command == 'up_hold' }}"
+        sequence:
+          - action: light.turn_on
+            metadata: {}
+            data:
+              brightness_step_pct: 12
+            target:
+              entity_id: !input light_target
+      - conditions:
+          - condition: template
+            value_template: "{{ trigger.event.data.command == 'down_hold' }}"
+        sequence:
+          - action: light.turn_on
+            metadata: {}
+            data:
+              brightness_step_pct: -12
+            target:
+              entity_id: !input light_target
+      - conditions:
+          - condition: template
+            value_template: "{{ trigger.event.data.command == 'up_short_release' }}"
+        sequence:
+          - action: light.turn_on
+            metadata: {}
+            data:
+              brightness_step: 20
+            target:
+              entity_id: !input light_target
+      - conditions:
+          - condition: template
+            value_template: "{{ trigger.event.data.command == 'down_short_release' }}"
+        sequence:
+          - action: light.turn_on
+            metadata: {}
+            data:
+              brightness_step: -20
+            target:
+              entity_id: !input light_target
+mode: single
