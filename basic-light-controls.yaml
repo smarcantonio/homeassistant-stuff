@@ -124,11 +124,22 @@ actions:
           - condition: template
             value_template: "{{ trigger.event.data.command in ['on_short_release', 'toggle_short_release'] }}"
         sequence:
-          - action: light.toggle
-            metadata: {}
-            target:
-              entity_id: !input light_target
-            data: {}
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: "{{ any_light_on }}"
+                sequence:
+                  - action: light.turn_off
+                    metadata: {}
+                    target:
+                      entity_id: !input light_target
+                    data: {}
+            default:
+              - action: light.turn_on
+                metadata: {}
+                target:
+                  entity_id: !input light_target
+                data: {}
       - conditions:
           - condition: template
             value_template: "{{ trigger.event.data.command == 'up_hold' }}"
